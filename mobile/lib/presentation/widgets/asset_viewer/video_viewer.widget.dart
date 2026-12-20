@@ -231,7 +231,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     setState(() => _isVideoReady = true);
 
-    if (ref.read(assetViewerProvider).showingDetails) {
+    if (ref.read(assetViewerProvider).showingDetails && !widget.asset.isMotionPhoto) {
       return;
     }
 

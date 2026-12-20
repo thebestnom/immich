@@ -293,6 +293,9 @@ class _AssetPageState extends ConsumerState<AssetPage> {
     }
   }
 
+  void _onLongPress(BuildContext context, LongPressStartDetails details, PhotoViewControllerValue controllerValue) =>
+      ref.read(isPlayingMotionVideoProvider.notifier).playing = true;
+
   void _onScaleStateChanged(PhotoViewScaleState scaleState) {
     _isZoomed = scaleState == PhotoViewScaleState.zoomedIn || scaleState == PhotoViewScaleState.covering;
     _viewer.setZoomed(_isZoomed);
@@ -386,6 +389,7 @@ class _AssetPageState extends ConsumerState<AssetPage> {
           onDragEnd: _onDragEnd,
           onDragCancel: _onDragCancel,
           onTapUp: _onTapUp,
+          onLongPressStart: asset.isMotionPhoto ? _onLongPress : null,
           errorBuilder: (_, _, _) => SizedBox(
             width: size.width,
             height: size.height,
