@@ -69,11 +69,16 @@ android {
       signingConfig hasKeystore ? signingConfigs.release : signingConfigs.debug
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
 
+      // Keep this build installable alongside the official Immich app.
+      applicationIdSuffix ".motionphoto"
+      versionNameSuffix "-MOTION"
+      resValue "string", "app_name", "Immich Motion"
+
       def prNumber = System.getenv("PR_NUMBER")
       if (prNumber) {
-        applicationIdSuffix ".pr${prNumber}"
-        versionNameSuffix "-pr${prNumber}"
-        resValue "string", "app_name", "Immich PR ${prNumber}"
+        applicationIdSuffix += ".pr${prNumber}"
+        versionNameSuffix += "-pr${prNumber}"
+        resValue "string", "app_name", "Immich Motion PR ${prNumber}"
       }
     }
   }
