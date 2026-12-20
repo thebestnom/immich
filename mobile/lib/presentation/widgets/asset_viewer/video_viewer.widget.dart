@@ -1,14 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
-import 'package:immich_mobile/providers/asset_viewer/is_motion_video_playing.provider.dart';
 import 'package:immich_mobile/providers/asset_viewer/video_player_provider.dart';
 import 'package:immich_mobile/providers/cast.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/asset.provider.dart';
@@ -17,6 +19,8 @@ import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
 import 'package:immich_mobile/services/api.service.dart';
 import 'package:logging/logging.dart';
 import 'package:native_video_player/native_video_player.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 class NativeVideoViewer extends ConsumerStatefulWidget {
   final BaseAsset asset;
@@ -49,7 +53,11 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   Timer? _loadTimer;
   bool _isVideoReady = false;
   bool _showMotionVideo = true;
+  bool _isStoppingAtStillFrame = false;
+  Duration? _motionPhotoStillTime;
+  Future<Duration?>? _motionPhotoStillTimeFuture;
   bool _shouldPlayOnForeground = true;
+  bool _isRouteCurrent = true;
 
   VideoPlayerNotifier get _notifier => ref.read(videoPlayerProvider(widget.asset.id).notifier);
 
@@ -61,21 +69,62 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (_isRouteCurrent == routeCurrent) {
+      return;
+    }
+
+    _isRouteCurrent = routeCurrent;
+    if (!routeCurrent) {
+      if (widget.asset.isMotionPhoto && _controller != null) {
+        unawaited(_notifier.pause());
+      }
+      return;
+    }
+
+    if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
+      _isStoppingAtStillFrame = false;
+      _showMotionVideo = true;
+      _loadTimer?.cancel();
+      _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
+    }
+  }
+
+  @override
   void didUpdateWidget(NativeVideoViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (widget.isCurrent == oldWidget.isCurrent || _controller == null) {
+    if (widget.isCurrent == oldWidget.isCurrent) {
       return;
     }
 
     if (!widget.isCurrent) {
       _loadTimer?.cancel();
-      unawaited(_notifier.pause());
+      if (_controller != null) {
+        unawaited(_notifier.pause());
+      }
       return;
     }
 
-    // Prevent unnecessary loading when swiping between assets.
-    _loadTimer = Timer(const Duration(milliseconds: 200), _loadVideo);
+    if (widget.asset.isMotionPhoto) {
+      _isStoppingAtStillFrame = false;
+      _showMotionVideo = true;
+    }
+
+    if (_controller == null) {
+      return;
+    }
+
+    // Motion photos replay the preview window whenever they become visible again.
+    _loadTimer = Timer(const Duration(milliseconds: 200), () {
+      if (widget.asset.isMotionPhoto && _controller?.videoSource != null) {
+        unawaited(_startMotionPreview());
+      } else {
+        unawaited(_loadVideo());
+      }
+    });
   }
 
   @override
@@ -90,7 +139,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     switch (state) {
       case AppLifecycleState.resumed:
-        if (_shouldPlayOnForeground) {
+        if (_shouldPlayOnForeground && widget.isCurrent && _isRouteCurrent) {
           await _notifier.play();
         }
       case AppLifecycleState.paused:
@@ -162,7 +211,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
         return null;
       }
 
-      final isOriginalVideo = ref.read(appConfigProvider).viewer.loadOriginalVideo;
+      final isOriginalVideo = remoteAsset.isMotionPhoto || ref.read(appConfigProvider).viewer.loadOriginalVideo;
       final String postfixUrl = isOriginalVideo ? 'original' : 'video/playback';
       final String assetId = remoteAsset.livePhotoVideoId ?? remoteAsset.id;
       final String videoUrl = '$serverEndpoint/assets/$assetId/$postfixUrl';
@@ -216,7 +265,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   Future<void> _onPlaybackReady() async {
-    if (!mounted || !widget.isCurrent) {
+    if (!mounted) {
       return;
     }
 
@@ -231,12 +280,19 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     setState(() => _isVideoReady = true);
 
+    if (!widget.isCurrent || !_isRouteCurrent) {
+      return;
+    }
+
     if (ref.read(assetViewerProvider).showingDetails && !widget.asset.isMotionPhoto) {
       return;
     }
 
     final autoPlayVideo = ref.read(appConfigProvider).viewer.autoPlayVideo;
-    if (autoPlayVideo || widget.asset.isMotionPhoto) {
+    if (widget.asset.isMotionPhoto) {
+      await _notifier.setVolume(0);
+      await _startMotionPreview();
+    } else if (autoPlayVideo) {
       await _notifier.play();
     }
   }
@@ -260,6 +316,21 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       return;
     }
     _notifier.onNativePositionChanged();
+
+    final stillTime = _motionPhotoStillTime;
+    if (!widget.asset.isMotionPhoto ||
+        !widget.isCurrent ||
+        !_showMotionVideo ||
+        _isStoppingAtStillFrame ||
+        stillTime == null) {
+      return;
+    }
+
+    final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
+    if (position >= stillTime) {
+      _isStoppingAtStillFrame = true;
+      unawaited(_finishMotionPreview(stillTime));
+    }
   }
 
   void _onPlaybackStatusChanged() {
@@ -274,6 +345,141 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     _controller?.onPlaybackStatusChanged.removeListener(_onPlaybackStatusChanged);
     _controller?.onPlaybackReady.removeListener(_onPlaybackReady);
     _controller?.onPlaybackEnded.removeListener(_onPlaybackEnded);
+  }
+
+  Future<void> _startMotionPreview() async {
+    if (!CurrentPlatform.isAndroid) {
+      await _notifier.play();
+      return;
+    }
+
+    final stillTime = await (_motionPhotoStillTimeFuture ??= _readMotionPhotoStillTime());
+    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+      return;
+    }
+
+    if (stillTime == null) {
+      // Without the source still-image timestamp, a guessed frame boundary can
+      // produce a visibly incorrect transition. Keep the original still instead.
+      setState(() => _showMotionVideo = false);
+      return;
+    }
+
+    _motionPhotoStillTime = stillTime;
+    _isStoppingAtStillFrame = false;
+    final previewStart = stillTime - const Duration(milliseconds: 500);
+    _notifier.seekTo(previewStart.isNegative ? Duration.zero : previewStart);
+    await _notifier.play();
+  }
+
+  Future<void> _finishMotionPreview(Duration stillTime) async {
+    _notifier.seekTo(stillTime);
+    await _notifier.pause();
+    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+      return;
+    }
+    setState(() => _showMotionVideo = false);
+  }
+
+  Future<Duration?> _readMotionPhotoStillTime() async {
+    if (!widget.asset.isMotionPhoto || !CurrentPlatform.isAndroid) {
+      return null;
+    }
+
+    try {
+      final assetService = ref.read(assetServiceProvider);
+      final storage = ref.read(storageRepositoryProvider);
+      final asset = await assetService.getAsset(widget.asset) ?? widget.asset;
+
+      LocalAsset? localAsset;
+      if (asset is LocalAsset) {
+        localAsset = asset;
+      } else if (asset is RemoteAsset && asset.localId != null) {
+        localAsset = await assetService.getLocalAsset(asset.localId!);
+      }
+
+      File? stillFile;
+      if (localAsset != null) {
+        stillFile = await storage.getFileForAsset(localAsset.id);
+      }
+      if (stillFile == null && asset is RemoteAsset) {
+        stillFile = await _downloadOriginalStill(asset);
+      }
+      if (stillFile == null) {
+        return null;
+      }
+
+      final xmp = latin1.decode(await stillFile.readAsBytes(), allowInvalid: true);
+      final timestamp = _parseMotionPhotoTimestamp(xmp);
+      if (timestamp == null || timestamp < 0) {
+        _log.warning('No Motion Photo still-image timestamp found for ${asset.name}');
+        return null;
+      }
+
+      return Duration(microseconds: timestamp);
+    } catch (error, stack) {
+      _log.warning('Could not read Motion Photo still-image timestamp for ${widget.asset.name}', error, stack);
+      return null;
+    }
+  }
+
+  int? _parseMotionPhotoTimestamp(String xmp) {
+    const tag = r'(?:[A-Za-z0-9_-]+:)?(?:MicroVideoPresentationTimestampUs|MotionPhotoPresentationTimestampUs)';
+    final patterns = [
+      RegExp('''$tag\\s*=\\s*["'](-?\\d+)["']'''),
+      RegExp('''<$tag[^>]*>\\s*(-?\\d+)\\s*</'''),
+    ];
+
+    for (final pattern in patterns) {
+      for (final match in pattern.allMatches(xmp)) {
+        final value = int.tryParse(match.group(1) ?? '');
+        if (value != null && value >= 0) {
+          return value;
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<File?> _downloadOriginalStill(RemoteAsset asset) async {
+    final tempDirectory = await getTemporaryDirectory();
+    final extension = p.extension(asset.name).isEmpty ? '.jpg' : p.extension(asset.name);
+    final file = File(p.join(tempDirectory.path, 'immich-motion-${asset.id}$extension'));
+    if (await file.exists() && await file.length() > 0) {
+      return file;
+    }
+
+    final endpoint = Store.get(StoreKey.serverEndpoint);
+    final uri = Uri.parse('$endpoint/assets/${asset.id}/original');
+    final response = await NetworkRepository.client.send(http.Request('GET', uri));
+    if (response.statusCode != HttpStatus.ok) {
+      throw HttpException('Motion Photo still download failed: HTTP ${response.statusCode}', uri: uri);
+    }
+
+    final partialFile = File('${file.path}.part');
+    await file.parent.create(recursive: true);
+    if (await partialFile.exists()) {
+      await partialFile.delete();
+    }
+    final sink = partialFile.openWrite();
+    try {
+      await response.stream.pipe(sink);
+    } catch (_) {
+      await sink.close();
+      if (await partialFile.exists()) {
+        await partialFile.delete();
+      }
+      rethrow;
+    }
+
+    if (!await partialFile.exists() || await partialFile.length() == 0) {
+      return null;
+    }
+    if (await file.exists()) {
+      await file.delete();
+    }
+    await partialFile.rename(file.path);
+    return file;
   }
 
   Future<void> _loadVideo() async {
@@ -291,16 +497,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     final loopVideo = widget.loopOverride ?? ref.read(appConfigProvider).viewer.loopVideo;
     final localNotifier = _notifier;
 
-    await localNotifier.load(source);
-    await localNotifier.setLoop(!widget.asset.isMotionPhoto && loopVideo);
     await localNotifier.setVolume(widget.asset.isMotionPhoto ? 0 : 1);
-  }
-
-  void _onMotionVideoFadeEnd() {
-    if (!mounted || _showMotionVideo || !widget.asset.isMotionPhoto || !widget.isCurrent) {
-      return;
-    }
-    ref.read(isPlayingMotionVideoProvider.notifier).playing = false;
+    await localNotifier.setLoop(!widget.asset.isMotionPhoto && loopVideo);
+    await localNotifier.load(source);
   }
 
   void _initController(NativeVideoPlayerController nc) {
@@ -337,16 +536,16 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
         children: [
           if (!_isVideoReady || widget.asset.isMotionPhoto || !showPlayer) Positioned.fill(child: widget.image),
           if (showPlayer) ...[
-            Visibility.maintain(
-              visible: _isVideoReady,
-              child: NativeVideoPlayerView(onViewReady: _initController),
-            ),
+            if (!widget.asset.isMotionPhoto || widget.isCurrent || _controller != null)
+              Visibility.maintain(
+                visible: _isVideoReady && (!widget.asset.isMotionPhoto || widget.isCurrent),
+                child: NativeVideoPlayerView(onViewReady: _initController),
+              ),
             if (widget.asset.isMotionPhoto)
               Positioned.fill(
                 child: AnimatedOpacity(
                   opacity: _showMotionVideo ? 0.0 : 1.0,
                   duration: const Duration(milliseconds: 250),
-                  onEnd: _onMotionVideoFadeEnd,
                   child: widget.image,
                 ),
               ),
