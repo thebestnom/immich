@@ -48,6 +48,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   late final Future<VideoSource?> videoSource;
   Timer? _loadTimer;
   bool _isVideoReady = false;
+  bool _showMotionVideo = true;
   bool _shouldPlayOnForeground = true;
 
   VideoPlayerNotifier get _notifier => ref.read(videoPlayerProvider(widget.asset.id).notifier);
@@ -247,8 +248,10 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     _notifier.onNativePlaybackEnded();
 
-    if (_controller?.playbackInfo?.status == PlaybackStatus.stopped) {
-      ref.read(isPlayingMotionVideoProvider.notifier).playing = false;
+    if (_controller?.playbackInfo?.status == PlaybackStatus.stopped &&
+        widget.asset.isMotionPhoto &&
+        widget.isCurrent) {
+      setState(() => _showMotionVideo = false);
     }
   }
 
@@ -290,7 +293,14 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     await localNotifier.load(source);
     await localNotifier.setLoop(!widget.asset.isMotionPhoto && loopVideo);
-    await localNotifier.setVolume(1);
+    await localNotifier.setVolume(widget.asset.isMotionPhoto ? 0 : 1);
+  }
+
+  void _onMotionVideoFadeEnd() {
+    if (!mounted || _showMotionVideo || !widget.asset.isMotionPhoto) {
+      return;
+    }
+    ref.read(isPlayingMotionVideoProvider.notifier).playing = false;
   }
 
   void _initController(NativeVideoPlayerController nc) {
@@ -329,7 +339,12 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
           if (showPlayer) ...[
             Visibility.maintain(
               visible: _isVideoReady,
-              child: NativeVideoPlayerView(onViewReady: _initController),
+              child: AnimatedOpacity(
+                opacity: widget.asset.isMotionPhoto && !_showMotionVideo ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 250),
+                onEnd: _onMotionVideoFadeEnd,
+                child: NativeVideoPlayerView(onViewReady: _initController),
+              ),
             ),
             Center(
               child: AnimatedOpacity(

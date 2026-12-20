@@ -20,6 +20,7 @@ import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_stack.prov
 import 'package:immich_mobile/presentation/widgets/asset_viewer/viewer_bottom_app_bar.widget.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/viewer_top_app_bar.widget.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
+import 'package:immich_mobile/providers/asset_viewer/is_motion_video_playing.provider.dart';
 import 'package:immich_mobile/providers/cast.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/current_album.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
@@ -67,6 +68,7 @@ class AssetViewer extends ConsumerStatefulWidget {
   /// Sets the asset and thumbnail size before opening the viewer.
   static void setAsset(WidgetRef ref, BaseAsset asset, {Size? thumbnailSize}) {
     ref.read(assetViewerProvider.notifier).reset();
+    ref.read(isPlayingMotionVideoProvider.notifier).playing = asset.isMotionPhoto;
 
     // Hide controls by default for videos
     if (asset.isVideo) {
@@ -189,6 +191,7 @@ class _AssetViewerState extends ConsumerState<AssetViewer> {
     }
 
     ref.read(assetViewerProvider.notifier).setAsset(asset);
+    ref.read(isPlayingMotionVideoProvider.notifier).playing = asset.isMotionPhoto;
     _preloader.preload(index, context.sizeData, thumbnailSize: ref.read(assetViewerProvider).thumbnailSize);
     _handleCasting();
     _stackChildrenKeepAlive?.close();
