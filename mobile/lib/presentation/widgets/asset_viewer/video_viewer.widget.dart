@@ -297,7 +297,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   void _onMotionVideoFadeEnd() {
-    if (!mounted || _showMotionVideo || !widget.asset.isMotionPhoto) {
+    if (!mounted || _showMotionVideo || !widget.asset.isMotionPhoto || !widget.isCurrent) {
       return;
     }
     ref.read(isPlayingMotionVideoProvider.notifier).playing = false;
