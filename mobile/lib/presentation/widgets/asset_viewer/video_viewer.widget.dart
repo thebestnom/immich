@@ -339,13 +339,17 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
           if (showPlayer) ...[
             Visibility.maintain(
               visible: _isVideoReady,
-              child: AnimatedOpacity(
-                opacity: widget.asset.isMotionPhoto && !_showMotionVideo ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 250),
-                onEnd: _onMotionVideoFadeEnd,
-                child: NativeVideoPlayerView(onViewReady: _initController),
-              ),
+              child: NativeVideoPlayerView(onViewReady: _initController),
             ),
+            if (widget.asset.isMotionPhoto)
+              Positioned.fill(
+                child: AnimatedOpacity(
+                  opacity: _showMotionVideo ? 0.0 : 1.0,
+                  duration: const Duration(milliseconds: 250),
+                  onEnd: _onMotionVideoFadeEnd,
+                  child: widget.image,
+                ),
+              ),
             Center(
               child: AnimatedOpacity(
                 opacity: status == VideoPlaybackStatus.buffering ? 1.0 : 0.0,
