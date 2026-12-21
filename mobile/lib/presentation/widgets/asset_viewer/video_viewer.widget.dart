@@ -415,13 +415,14 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     try {
       await _notifier.seekToAndWaitForFrame(previewStart.inMilliseconds);
     } catch (error, stack) {
+      _isStoppingAtStillFrame = false;
       _log.warning('Could not render Motion Photo preview frame for ${widget.asset.name}', error, stack);
       return;
     }
-    if (!mounted || !widget.isCurrent || !_isRouteCurrent || _isStoppingAtStillFrame) {
+    _isStoppingAtStillFrame = false;
+    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       return;
     }
-    _isStoppingAtStillFrame = false;
     setState(() => _showMotionVideo = true);
     await _notifier.play();
   }
