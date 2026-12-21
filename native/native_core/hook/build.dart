@@ -24,8 +24,16 @@ void main(List<String> args) async {
     output.dependencies.addAll(_manifests.map(input.packageRoot.resolve));
     final target = _crossTarget(code);
     if (target != null) {
-      await _rustup(['target', 'add', '--toolchain', await _channel(input), target]);
-    }
+  final targetLibdir = await Process.run(
+    'rustc',
+    ['--print', 'target-libdir', '--target', target],
+  );
+
+  if (targetLibdir.exitCode != 0 ||
+      !await Directory(targetLibdir.stdout.toString().trim()).exists()) {
+    await _rustup(['target', 'add', '--toolchain', await _channel(input), target]);
+  }
+}
     await RustBuilder(assetName: 'src/bindings.g.dart', cratePath: _crate).run(input: input, output: output);
   });
 }
