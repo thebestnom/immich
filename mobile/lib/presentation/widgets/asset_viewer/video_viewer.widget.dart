@@ -561,7 +561,10 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     _controller = nc;
 
-    if (widget.isCurrent) {
+    // PageView keeps the adjacent pages alive. Prepare Motion Photo
+    // players as soon as their native views are created so swiping to one
+    // doesn't have to wait for the video source to load.
+    if (widget.isCurrent || widget.asset.isMotionPhoto) {
       unawaited(_loadVideo());
     }
   }
@@ -581,7 +584,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
         children: [
           if (!_isVideoReady || widget.asset.isMotionPhoto || !showPlayer) Positioned.fill(child: widget.image),
           if (showPlayer) ...[
-            if (!widget.asset.isMotionPhoto || widget.isCurrent || _controller != null)
+            if (!widget.asset.isMotionPhoto || widget.isCurrent || _controller != null || showPlayer)
               Visibility.maintain(
                 visible: _isVideoReady && (!widget.asset.isMotionPhoto || widget.isCurrent),
                 child: NativeVideoPlayerView(onViewReady: _initController),
