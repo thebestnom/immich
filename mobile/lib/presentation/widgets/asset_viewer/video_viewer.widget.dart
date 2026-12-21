@@ -589,7 +589,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     return IgnorePointer(
       child: Stack(
         children: [
-          if (!_isVideoReady || widget.asset.isMotionPhoto || !showPlayer) Positioned.fill(child: widget.image),
+          if (!_isVideoReady || (widget.asset.isMotionPhoto && !widget.isCurrent) || !showPlayer)
+            Positioned.fill(child: widget.image),
           if (showPlayer) ...[
             if (!widget.asset.isMotionPhoto || widget.isCurrent || _controller != null || showPlayer)
               Visibility.maintain(
