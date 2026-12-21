@@ -92,7 +92,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
       _isStoppingAtStillFrame = false;
-      // Keep the still photo visible until this preview's seeked frame is ready.
+      // Keep the still photo visible while playback advances to the preview window.
       _showMotionVideo = false;
       _loadTimer?.cancel();
       _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
@@ -335,7 +335,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     final stillTime = _motionPhotoStillTime;
     final previewStart = _motionPreviewStart;
-    if (!widget.asset.isMotionPhoto || !widget.isCurrent || stillTime == null || previewStart == null) {
+    if (!widget.asset.isMotionPhoto || !widget.isCurrent || !_isRouteCurrent || stillTime == null || previewStart == null) {
       return;
     }
 
