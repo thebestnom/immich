@@ -424,9 +424,12 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     try {
       await _notifier.seekToAndWaitForFrame(previewStart.inMilliseconds);
     } catch (error, stack) {
-      _isStoppingAtStillFrame = false;
-      _log.warning('Could not render Motion Photo preview frame for ${widget.asset.name}', error, stack);
-      return;
+      // A frame callback failure must not permanently suppress the video.
+      // Fall back to the normal debounced seek; play() flushes it before
+      // starting playback. The still image remains over the player until
+      // this fallback has at least been issued.
+      _log.warning('Frame-synchronized Motion Photo seek failed; falling back to normal seek', error, stack);
+      _notifier.seekTo(Duration(milliseconds: previewStart.inMilliseconds));
     }
     _isStoppingAtStillFrame = false;
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
