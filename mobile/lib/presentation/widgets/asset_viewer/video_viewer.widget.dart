@@ -58,6 +58,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   bool _showMotionVideo = false;
   bool _resetMotionVideoAfterFade = false;
   bool _isStoppingAtStillFrame = false;
+  bool _waitingForMotionPreviewStart = false;
   Duration? _motionPhotoStillTime;
   Duration? _motionPreviewStart;
   Future<Duration?>? _motionPhotoStillTimeFuture;
@@ -334,17 +335,22 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     final stillTime = _motionPhotoStillTime;
     final previewStart = _motionPreviewStart;
-    if (!widget.asset.isMotionPhoto ||
-        !widget.isCurrent ||
-        _isStoppingAtStillFrame ||
-        stillTime == null ||
-        previewStart == null) {
+    if (!widget.asset.isMotionPhoto || !widget.isCurrent || stillTime == null || previewStart == null) {
       return;
     }
 
     final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
 
-    if (position >= stillTime) {
+    // Decode from the beginning behind the still image instead of doing an
+    // expensive random-access seek to the frame 750 ms before the still.
+    if (_waitingForMotionPreviewStart &&
+        position >= previewStart &&
+        (previewStart > Duration.zero || position > Duration.zero)) {
+      _waitingForMotionPreviewStart = false;
+      setState(() => _showMotionVideo = true);
+    }
+
+    if (!_isStoppingAtStillFrame && position >= stillTime) {
       _isStoppingAtStillFrame = true;
       unawaited(_finishMotionPreview(stillTime));
     }
@@ -408,23 +414,27 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     final previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
     _motionPhotoStillTime = stillTime;
     _motionPreviewStart = previewStart;
-    _isStoppingAtStillFrame = true;
-
-    // Keep the still image covering the player until ExoPlayer has submitted
-    // a frame at the requested preview timestamp. Repeat this on every visit.
-    try {
-      await _notifier.seekToAndWaitForFrame(previewStart.inMilliseconds);
-    } catch (error, stack) {
-      _isStoppingAtStillFrame = false;
-      _log.warning('Could not render Motion Photo preview frame for ${widget.asset.name}', error, stack);
-      return;
-    }
     _isStoppingAtStillFrame = false;
+    _waitingForMotionPreviewStart = true;
+    _showMotionVideo = false;
+
+    // Avoid the initial random-access seek to previewStart. Play from zero
+    // while the still photo covers the player, then reveal video once playback
+    // naturally reaches the beginning of the 750 ms preview window.
+    final currentPosition = ref.read(videoPlayerProvider(widget.asset.id)).position;
+    if (currentPosition > Duration.zero) {
+      await _notifier.seekTo(0);
+    }
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+      _waitingForMotionPreviewStart = false;
       return;
     }
-    setState(() => _showMotionVideo = true);
-    await _notifier.play();
+    try {
+      await _notifier.play();
+    } catch (error, stack) {
+      _waitingForMotionPreviewStart = false;
+      _log.warning('Could not start Motion Photo preview for ${widget.asset.name}', error, stack);
+    }
   }
 
   Duration _randomMotionPhotoTimestamp(Duration duration, Duration previewLength) {
