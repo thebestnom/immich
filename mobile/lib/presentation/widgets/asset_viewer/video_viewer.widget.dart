@@ -90,7 +90,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
       _isStoppingAtStillFrame = false;
-      _showMotionVideo = false;
+      // The player is already loaded when returning to this route. Keep the
+      // video visible instead of briefly revealing the still image.
+      _showMotionVideo = true;
       _loadTimer?.cancel();
       _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
     }
@@ -402,10 +404,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     _motionPreviewStart = previewStart;
     _isStoppingAtStillFrame = false;
 
-    // Keep the still image visible until the player reports that it has moved
-    // beyond the seek point; the first video frame is then revealed with the
-    // cross-fade below. play() flushes the provider's pending seek first.
-    setState(() => _showMotionVideo = false);
+    // The video is shown immediately. The still image is only animated back
+    // in when the preview reaches its ending timestamp.
     _notifier.seekTo(previewStart);
     await _notifier.play();
   }
@@ -590,7 +590,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
               Positioned.fill(
                 child: AnimatedOpacity(
                   opacity: _showMotionVideo ? 0.0 : 1.0,
-                  duration: const Duration(milliseconds: 300),
+                  // Never fade into the video. Only fade the still photo
+                  // back in when _showMotionVideo becomes false at the end.
+                  duration: _showMotionVideo ? Duration.zero : const Duration(milliseconds: 300),
                   child: widget.image,
                 ),
               ),
