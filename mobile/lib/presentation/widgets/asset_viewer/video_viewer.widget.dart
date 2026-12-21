@@ -52,6 +52,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   @visibleForTesting
   late final Future<VideoSource?> videoSource;
   Timer? _loadTimer;
+  final Stopwatch _positionUpdateClock = Stopwatch()..start();
+  Duration _lastPositionUpdate = Duration.zero;
   bool _isVideoReady = false;
   bool _showMotionVideo = true;
   bool _isStoppingAtStillFrame = false;
@@ -317,6 +319,15 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     if (!mounted) {
       return;
     }
+
+    // The native plugin currently polls at 8 ms. Updating Riverpod more often
+    // than the display can render only creates redundant rebuilds; 16 ms is
+    // sufficient for frame-smooth UI and for the preview end boundary.
+    final elapsed = _positionUpdateClock.elapsed;
+    if (elapsed - _lastPositionUpdate < const Duration(milliseconds: 16)) {
+      return;
+    }
+    _lastPositionUpdate = elapsed;
     _notifier.onNativePositionChanged();
 
     final stillTime = _motionPhotoStillTime;
