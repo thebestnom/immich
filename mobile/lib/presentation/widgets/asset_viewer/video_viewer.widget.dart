@@ -56,7 +56,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   Duration _lastPositionUpdate = Duration.zero;
   bool _isVideoReady = false;
   bool _showMotionVideo = false;
-  bool _hasRenderedMotionFrame = false;
+  bool _resetMotionVideoAfterFade = false;
   bool _isStoppingAtStillFrame = false;
   Duration? _motionPhotoStillTime;
   Duration? _motionPreviewStart;
@@ -91,9 +91,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
       _isStoppingAtStillFrame = false;
-      // Keep the video visible on revisit only if this controller has
-      // already reported a rendered frame.
-      _showMotionVideo = _hasRenderedMotionFrame;
+      // Keep the still photo visible until this preview's seeked frame is ready.
+      _showMotionVideo = false;
       _loadTimer?.cancel();
       _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
     }
@@ -117,7 +116,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto) {
       _isStoppingAtStillFrame = false;
-      _showMotionVideo = _hasRenderedMotionFrame;
+      _showMotionVideo = false;
     }
 
     if (_controller == null) {
@@ -352,14 +351,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   void _onRenderedFirstFrame() {
-    if (!mounted || !widget.asset.isMotionPhoto) {
-      return;
-    }
-
-    _hasRenderedMotionFrame = true;
-    if (widget.isCurrent && !_showMotionVideo) {
-      setState(() => _showMotionVideo = true);
-    }
+    // Initial player rendering is not sufficient to reveal a Motion Photo:
+    // each preview must wait for the frame associated with its own seek.
   }
 
   void _onPlaybackStatusChanged() {
@@ -417,9 +410,18 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     _motionPreviewStart = previewStart;
     _isStoppingAtStillFrame = false;
 
-    // The video is shown immediately. The still image is only animated back
-    // in when the preview reaches its ending timestamp.
-    _notifier.seekTo(previewStart);
+    // Keep the still image covering the player until ExoPlayer has submitted
+    // a frame at the requested preview timestamp. Repeat this on every visit.
+    try {
+      await _notifier.seekToAndWaitForFrame(previewStart.inMilliseconds);
+    } catch (error, stack) {
+      _log.warning('Could not render Motion Photo preview frame for ${widget.asset.name}', error, stack);
+      return;
+    }
+    if (!mounted || !widget.isCurrent || !_isRouteCurrent || _isStoppingAtStillFrame) {
+      return;
+    }
+    setState(() => _showMotionVideo = true);
     await _notifier.play();
   }
 
@@ -431,11 +433,12 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   Future<void> _finishMotionPreview(Duration stillTime) async {
-    _notifier.seekTo(stillTime);
+    await _notifier.seekTo(stillTime.inMilliseconds);
     await _notifier.pause();
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       return;
     }
+    _resetMotionVideoAfterFade = true;
     setState(() => _showMotionVideo = false);
   }
 
@@ -611,6 +614,15 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
                   // Never fade into the video. Only fade the still photo
                   // back in when _showMotionVideo becomes false at the end.
                   duration: _showMotionVideo ? Duration.zero : const Duration(milliseconds: 300),
+                  onEnd: () {
+                    if (_showMotionVideo || !_resetMotionVideoAfterFade || !mounted) {
+                      return;
+                    }
+                    _resetMotionVideoAfterFade = false;
+                    // The still image is fully opaque, so reset without a
+                    // visible jump before this page is visited again.
+                    unawaited(_notifier.seekTo(0));
+                  },
                   child: widget.image,
                 ),
               ),
