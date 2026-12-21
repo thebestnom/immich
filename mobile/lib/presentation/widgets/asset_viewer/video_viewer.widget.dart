@@ -88,7 +88,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
       _isStoppingAtStillFrame = false;
-      _showMotionVideo = true;
+      _showMotionVideo = false;
       _loadTimer?.cancel();
       _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
     }
@@ -380,9 +380,11 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     // XMP timestamps are not present in every Motion Photo (especially files
     // created by other camera apps). In that case choose a random valid point
     // in the clip and show the 750 ms leading up to it.
-    final stillTime = xmpStillTime != null && xmpStillTime <= duration
-        ? xmpStillTime
-        : _randomMotionPhotoTimestamp(duration, previewLength);
+    final hasValidXmpTimestamp = xmpStillTime != null && xmpStillTime <= duration;
+    final stillTime = hasValidXmpTimestamp ? xmpStillTime : _randomMotionPhotoTimestamp(duration, previewLength);
+    if (!hasValidXmpTimestamp) {
+      _log.info('Using a random Motion Photo preview timestamp for ${widget.asset.name}');
+    }
 
     final previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
     _motionPhotoStillTime = stillTime;
