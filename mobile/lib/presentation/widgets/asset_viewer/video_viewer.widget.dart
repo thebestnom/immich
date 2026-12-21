@@ -408,7 +408,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     final previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
     _motionPhotoStillTime = stillTime;
     _motionPreviewStart = previewStart;
-    _isStoppingAtStillFrame = false;
+    _isStoppingAtStillFrame = true;
 
     // Keep the still image covering the player until ExoPlayer has submitted
     // a frame at the requested preview timestamp. Repeat this on every visit.
@@ -421,6 +421,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     if (!mounted || !widget.isCurrent || !_isRouteCurrent || _isStoppingAtStillFrame) {
       return;
     }
+    _isStoppingAtStillFrame = false;
     setState(() => _showMotionVideo = true);
     await _notifier.play();
   }
