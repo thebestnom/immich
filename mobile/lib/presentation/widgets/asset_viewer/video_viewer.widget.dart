@@ -435,8 +435,12 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   Future<void> _finishMotionPreview(Duration stillTime) async {
-    await _notifier.seekTo(stillTime.inMilliseconds);
     await _notifier.pause();
+    try {
+      await _notifier.seekToAndWaitForFrame(stillTime.inMilliseconds);
+    } catch (error, stack) {
+      _log.warning('Could not render Motion Photo still frame for ${widget.asset.name}', error, stack);
+    }
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       return;
     }
