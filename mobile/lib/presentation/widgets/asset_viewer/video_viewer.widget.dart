@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -55,6 +56,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   bool _showMotionVideo = true;
   bool _isStoppingAtStillFrame = false;
   Duration? _motionPhotoStillTime;
+  Duration? _motionPreviewStart;
   Future<Duration?>? _motionPhotoStillTimeFuture;
   bool _shouldPlayOnForeground = true;
   bool _isRouteCurrent = true;
@@ -318,15 +320,24 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     _notifier.onNativePositionChanged();
 
     final stillTime = _motionPhotoStillTime;
+    final previewStart = _motionPreviewStart;
     if (!widget.asset.isMotionPhoto ||
         !widget.isCurrent ||
-        !_showMotionVideo ||
         _isStoppingAtStillFrame ||
-        stillTime == null) {
+        stillTime == null ||
+        previewStart == null) {
       return;
     }
 
     final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
+
+    // Keep the still image covering the player until playback has actually
+    // advanced from the requested seek position. This avoids fading to a
+    // blank/black SurfaceView while ExoPlayer is preparing its first frame.
+    if (!_showMotionVideo && position > previewStart) {
+      setState(() => _showMotionVideo = true);
+    }
+
     if (position >= stillTime) {
       _isStoppingAtStillFrame = true;
       unawaited(_finishMotionPreview(stillTime));
@@ -353,23 +364,44 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       return;
     }
 
-    final stillTime = await (_motionPhotoStillTimeFuture ??= _readMotionPhotoStillTime());
+    final xmpStillTime = await (_motionPhotoStillTimeFuture ??= _readMotionPhotoStillTime());
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       return;
     }
 
-    if (stillTime == null) {
-      // Without the source still-image timestamp, a guessed frame boundary can
-      // produce a visibly incorrect transition. Keep the original still instead.
+    const previewLength = Duration(milliseconds: 750);
+    final duration = ref.read(videoPlayerProvider(widget.asset.id)).duration;
+    if (duration <= Duration.zero) {
+      _log.warning('Motion Photo duration is unavailable for ${widget.asset.name}');
       setState(() => _showMotionVideo = false);
       return;
     }
 
+    // XMP timestamps are not present in every Motion Photo (especially files
+    // created by other camera apps). In that case choose a random valid point
+    // in the clip and show the 750 ms leading up to it.
+    final stillTime = xmpStillTime != null && xmpStillTime <= duration
+        ? xmpStillTime
+        : _randomMotionPhotoTimestamp(duration, previewLength);
+
+    final previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
     _motionPhotoStillTime = stillTime;
+    _motionPreviewStart = previewStart;
     _isStoppingAtStillFrame = false;
-    final previewStart = stillTime - const Duration(milliseconds: 500);
-    _notifier.seekTo(previewStart.isNegative ? Duration.zero : previewStart);
+
+    // Keep the still image visible until the player reports that it has moved
+    // beyond the seek point; the first video frame is then revealed with the
+    // cross-fade below. play() flushes the provider's pending seek first.
+    setState(() => _showMotionVideo = false);
+    _notifier.seekTo(previewStart);
     await _notifier.play();
+  }
+
+  Duration _randomMotionPhotoTimestamp(Duration duration, Duration previewLength) {
+    final minimum = duration < previewLength ? duration : previewLength;
+    final availableMilliseconds = (duration - minimum).inMilliseconds;
+    final offset = availableMilliseconds > 0 ? math.Random().nextInt(availableMilliseconds + 1) : 0;
+    return minimum + Duration(milliseconds: offset);
   }
 
   Future<void> _finishMotionPreview(Duration stillTime) async {
@@ -545,7 +577,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
               Positioned.fill(
                 child: AnimatedOpacity(
                   opacity: _showMotionVideo ? 0.0 : 1.0,
-                  duration: const Duration(milliseconds: 250),
+                  duration: const Duration(milliseconds: 300),
                   child: widget.image,
                 ),
               ),
