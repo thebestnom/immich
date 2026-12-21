@@ -377,6 +377,13 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       return;
     }
 
+    // A preloaded neighbor may have a controller before ExoPlayer has
+    // finished preparing it. Wait for onPlaybackReady rather than trying to
+    // calculate a preview window from an unavailable duration.
+    if (!_isVideoReady) {
+      return;
+    }
+
     final xmpStillTime = await (_motionPhotoStillTimeFuture ??= _readMotionPhotoStillTime());
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       return;
