@@ -55,7 +55,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   final Stopwatch _positionUpdateClock = Stopwatch()..start();
   Duration _lastPositionUpdate = Duration.zero;
   bool _isVideoReady = false;
-  bool _showMotionVideo = true;
+  bool _showMotionVideo = false;
+  bool _hasRenderedMotionFrame = false;
   bool _isStoppingAtStillFrame = false;
   Duration? _motionPhotoStillTime;
   Duration? _motionPreviewStart;
@@ -90,9 +91,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
       _isStoppingAtStillFrame = false;
-      // The player is already loaded when returning to this route. Keep the
-      // video visible instead of briefly revealing the still image.
-      _showMotionVideo = true;
+      // Keep the video visible on revisit only if this controller has
+      // already reported a rendered frame.
+      _showMotionVideo = _hasRenderedMotionFrame;
       _loadTimer?.cancel();
       _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
     }
@@ -116,7 +117,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto) {
       _isStoppingAtStillFrame = false;
-      _showMotionVideo = true;
+      _showMotionVideo = _hasRenderedMotionFrame;
     }
 
     if (_controller == null) {
@@ -344,16 +345,20 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
 
-    // Keep the still image covering the player until playback has actually
-    // advanced from the requested seek position. This avoids fading to a
-    // blank/black SurfaceView while ExoPlayer is preparing its first frame.
-    if (!_showMotionVideo && position > previewStart) {
-      setState(() => _showMotionVideo = true);
-    }
-
     if (position >= stillTime) {
       _isStoppingAtStillFrame = true;
       unawaited(_finishMotionPreview(stillTime));
+    }
+  }
+
+  void _onRenderedFirstFrame() {
+    if (!mounted || !widget.asset.isMotionPhoto) {
+      return;
+    }
+
+    _hasRenderedMotionFrame = true;
+    if (widget.isCurrent && !_showMotionVideo) {
+      setState(() => _showMotionVideo = true);
     }
   }
 
@@ -368,6 +373,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     _controller?.onPlaybackPositionChanged.removeListener(_onPlaybackPositionChanged);
     _controller?.onPlaybackStatusChanged.removeListener(_onPlaybackStatusChanged);
     _controller?.onPlaybackReady.removeListener(_onPlaybackReady);
+    _controller?.onRenderedFirstFrame.removeListener(_onRenderedFirstFrame);
     _controller?.onPlaybackEnded.removeListener(_onPlaybackEnded);
   }
 
@@ -564,6 +570,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     nc.onPlaybackPositionChanged.addListener(_onPlaybackPositionChanged);
     nc.onPlaybackStatusChanged.addListener(_onPlaybackStatusChanged);
     nc.onPlaybackReady.addListener(_onPlaybackReady);
+    nc.onRenderedFirstFrame.addListener(_onRenderedFirstFrame);
     nc.onPlaybackEnded.addListener(_onPlaybackEnded);
 
     _controller = nc;
