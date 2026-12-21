@@ -1151,7 +1151,7 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: motion-photo-first-frame
+      ref: "260ee79cc4cc551377990199e1303cd80a38d31f"
       resolved-ref: "260ee79cc4cc551377990199e1303cd80a38d31f"
       url: "https://github.com/thebestnom/native_video_player"
     source: git
