@@ -414,27 +414,26 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     final previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
     _motionPhotoStillTime = stillTime;
     _motionPreviewStart = previewStart;
-    _isStoppingAtStillFrame = false;
-    _waitingForMotionPreviewStart = true;
+    _isStoppingAtStillFrame = true;
+    _waitingForMotionPreviewStart = false;
     _showMotionVideo = false;
 
-    // Avoid the initial random-access seek to previewStart. Play from zero
-    // while the still photo covers the player, then reveal video once playback
-    // naturally reaches the beginning of the 750 ms preview window.
-    final currentPosition = ref.read(videoPlayerProvider(widget.asset.id)).position;
-    if (currentPosition > Duration.zero) {
-      _notifier.seekTo(Duration.zero);
-    }
-    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
-      _waitingForMotionPreviewStart = false;
+    // Seek directly to the preview start and wait until ExoPlayer has
+    // actually rendered that frame. Keeping the still photo over the player
+    // prevents the seek from flashing an unrelated frame.
+    try {
+      await _notifier.seekToAndWaitForFrame(previewStart.inMilliseconds);
+    } catch (error, stack) {
+      _isStoppingAtStillFrame = false;
+      _log.warning('Could not render Motion Photo preview frame for ${widget.asset.name}', error, stack);
       return;
     }
-    try {
-      await _notifier.play();
-    } catch (error, stack) {
-      _waitingForMotionPreviewStart = false;
-      _log.warning('Could not start Motion Photo preview for ${widget.asset.name}', error, stack);
+    _isStoppingAtStillFrame = false;
+    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+      return;
     }
+    setState(() => _showMotionVideo = true);
+    await _notifier.play();
   }
 
   Duration _randomMotionPhotoTimestamp(Duration duration, Duration previewLength) {
