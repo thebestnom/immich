@@ -1151,9 +1151,9 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: cdf621bdb7edaf996e118a58a48f6441187d79c6
-      resolved-ref: cdf621bdb7edaf996e118a58a48f6441187d79c6
-      url: "https://github.com/immich-app/native_video_player"
+      ref: motion-photo-first-frame
+      resolved-ref: e178a12164b2d7bf904521ef57c80a83607c0dba
+      url: "https://github.com/thebestnom/native_video_player"
     source: git
     version: "1.3.1"
   network_info_plus:
