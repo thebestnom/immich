@@ -423,7 +423,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     // naturally reaches the beginning of the 750 ms preview window.
     final currentPosition = ref.read(videoPlayerProvider(widget.asset.id)).position;
     if (currentPosition > Duration.zero) {
-      await _notifier.seekTo(0);
+      _notifier.seekTo(Duration.zero);
     }
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       _waitingForMotionPreviewStart = false;
@@ -637,7 +637,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
                     _resetMotionVideoAfterFade = false;
                     // The still image is fully opaque, so reset without a
                     // visible jump before this page is visited again.
-                    unawaited(_notifier.seekTo(0));
+                    _notifier.seekTo(Duration.zero);
                   },
                   child: widget.image,
                 ),
