@@ -345,8 +345,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
 
-    // Decode from the beginning behind the still image instead of doing an
-    // expensive random-access seek to the frame 750 ms before the still.
+    // The current page has already sought to the preview start and waits
+    // for a confirmed rendered frame before revealing the video.
     if (_waitingForMotionPreviewStart &&
         _hasRenderedFirstFrame &&
         position >= previewStart &&
