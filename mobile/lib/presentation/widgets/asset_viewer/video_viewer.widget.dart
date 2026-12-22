@@ -393,6 +393,13 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
 
     _isStartingMotionPreview = true;
+    // Clear the previous preview window before playback advances. Otherwise a
+    // revisit could hit the previous still boundary while new metadata loads.
+    _motionPhotoStillTime = null;
+    _motionPreviewStart = null;
+    _waitingForMotionPreviewStart = false;
+    _isStoppingAtStillFrame = false;
+    _showMotionVideo = false;
     try {
       // Decode immediately behind the still image. Avoid the initial random-
       // access seek to the preview timestamp; it is the source of startup lag.
@@ -415,7 +422,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       }
 
       final currentPosition = playback.position;
-      final hasValidXmpTimestamp = xmpStillTime != null && xmpStillTime <= duration;
+      final hasValidXmpTimestamp = xmpStillTime != null && xmpStillTime > Duration.zero && xmpStillTime <= duration;
       var stillTime = hasValidXmpTimestamp
           ? xmpStillTime
           : _randomMotionPhotoTimestamp(duration, previewLength, after: currentPosition);
