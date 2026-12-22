@@ -115,7 +115,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto) {
       _isStoppingAtStillFrame = false;
-      _showMotionVideo = false;
+      // A neighboring page may already have decoded the exact preview frame.
+      // Promote that frame immediately instead of briefly restoring the cover.
+      _showMotionVideo = _hasPreparedMotionPreviewFrame;
     }
 
     if (_controller == null) {
@@ -408,19 +410,28 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
 
     _isStartingMotionPreview = true;
-    _showMotionVideo = false;
     _isStoppingAtStillFrame = false;
 
+    // If an adjacent page has already prepared the exact preview frame, keep
+    // it visible throughout promotion. Only use the still cover on a cold path.
+    if (_hasPreparedMotionPreviewFrame) {
+      _showMotionVideo = true;
+    } else {
+      _showMotionVideo = false;
+    }
+
     try {
-      // Adjacent pages prepare this exact frame in advance. If it is already
-      // ready, promotion is just an opacity switch plus play: no cold seek.
+      // Adjacent pages prepare this exact frame in advance. On promotion the
+      // prepared frame is revealed immediately, without an async cover flash.
       await _prepareMotionPreviewFrame();
       if (!mounted || !widget.isCurrent || !_isRouteCurrent || !_hasPreparedMotionPreviewFrame) {
         return;
       }
 
       _waitingForMotionPreviewStart = false;
-      setState(() => _showMotionVideo = true);
+      if (!_showMotionVideo) {
+        setState(() => _showMotionVideo = true);
+      }
       await _notifier.play();
     } catch (error, stack) {
       _log.warning('Could not start Motion Photo preview for ${widget.asset.name}', error, stack);
