@@ -290,7 +290,14 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     final autoPlayVideo = ref.read(appConfigProvider).viewer.autoPlayVideo;
     if (widget.asset.isMotionPhoto) {
       await _notifier.setVolume(0);
-      await _startMotionPreview();
+      if (widget.isCurrent && _isRouteCurrent) {
+        await _startMotionPreview();
+      } else {
+        // PageView builds adjacent pages ahead of a swipe. Decode their first
+        // frame now, under the still-image cover, so promotion to the current
+        // page doesn't pay the decoder's cold-start cost.
+        unawaited(_notifier.play());
+      }
     } else if (autoPlayVideo) {
       await _notifier.play();
     }
@@ -356,6 +363,14 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     // confirms that it has produced a real frame; reveal also waits for the
     // selected preview start position.
     _hasRenderedFirstFrame = true;
+
+    // A neighboring Motion Photo is decoded silently while its page is
+    // prebuilt. Stop on the first real frame and retain the prepared player
+    // for the swipe; the still image remains its visible presentation.
+    if (widget.asset.isMotionPhoto && !widget.isCurrent) {
+      unawaited(_notifier.pause());
+      return;
+    }
 
     final previewStart = _motionPreviewStart;
     if (!_waitingForMotionPreviewStart || previewStart == null || !widget.isCurrent || !_isRouteCurrent) {
@@ -615,7 +630,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
           if (showPlayer) ...[
             if (!widget.asset.isMotionPhoto || widget.isCurrent || _controller != null || showPlayer)
               Visibility.maintain(
-                visible: _isVideoReady && (!widget.asset.isMotionPhoto || widget.isCurrent),
+                // Keep adjacent Motion Photo surfaces alive and renderable.
+                // Their still-image layer remains opaque until they become current.
+                visible: _isVideoReady && (!widget.asset.isMotionPhoto || widget.isCurrent || showPlayer),
                 child: NativeVideoPlayerView(onViewReady: _initController),
               ),
             if (widget.asset.isMotionPhoto)
