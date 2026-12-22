@@ -26,6 +26,22 @@ Observed design characteristics:
 
 The playback backend follows Android's hardware video-decoding path; the Gallery abstraction is more important to copy than its vendor-specific TBL implementation.
 
+### OnePlus warm-swipe path (verified in JADX source)
+
+The original Gallery archive was re-inspected specifically for swipe behavior. The relevant path is the photo-page slot system plus `PhotoOliveViewModel`, `OLiveRenderer`, and `AVPlayerDrawable`.
+
+Observed source behavior:
+
+1. The Gallery uses a reusable `PhotoPager` backed by RecyclerView holders and a `SlotScratch` manager. Holders are bound to page slots and receive attach/detach notifications; detaching a holder marks it inactive rather than directly destroying its page renderer.
+2. Each Olive page owns an `OLiveRenderer` and a video drawable backed by an `AVPlayer`. The renderer maintains separate cover and video presentation layers.
+3. `AVPlayerDrawable` queues prepare requests until its video surface is bound. On surface bind it installs the surface on the player and executes any pending prepare request. This makes surface availability and player preparation part of page setup, not work deferred until the user starts playback.
+4. `PhotoOliveViewModel` explicitly distinguishes a user swipe from initial page entry (`isPhotoSlotChangedFormUserSlide`). On a qualifying swipe it marks the item `CAN_PLAY` and starts the player using the SUB playback path. The initial/non-swipe path does not automatically start the same preview.
+5. Losing focus pauses the player / transitions back to the cover. The inspected detach callbacks do not themselves release the player. The renderer also recalculates the desired prepare position when focus changes.
+
+What this establishes: OnePlus's warm swipe is primarily **pre-created page + retained renderer/player + attached surface + prepared player**, followed by playback on swipe. The inspected path does not establish that adjacent videos are actively decoded to a first frame before selection. So the earlier assumption that OnePlus must be decoding all neighboring videos was too strong.
+
+Immich implication: prioritize keeping adjacent Motion Photo viewers/controllers and their native output surfaces alive, and prepare the source/player before selection. Do not continuously play every neighbor merely to force a first decoded frame; that spends decoder resources and is not supported by the source evidence. A small bounded prepared-player cache is the closer MVP.
+
 ### CoBox distinction
 
 The APK also contains com.oplus.gallery.cobox and libcobox.so. The native library includes an EGL/OpenGL HardwareBuffer-to-texture upload path (GxHardwareTexture) and audio processing/conversion exports. This is interesting infrastructure, but it is not the core Olive Live Photo playback path identified above. Immich does not need CoBox or a custom HardwareBuffer renderer for its MVP.
