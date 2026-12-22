@@ -318,6 +318,10 @@ class _AssetViewerState extends ConsumerState<AssetViewer> {
                 child: PopScope(
                   onPopInvokedWithResult: (didPop, _) => didPop ? _onClosed() : null,
                   child: PageView.builder(
+                    // Build and retain the pages immediately adjacent to the
+                    // current one. NativeVideoViewer uses this window to
+                    // prepare neighboring Motion Photo decoders before a swipe.
+                    allowImplicitScrolling: true,
                     controller: _pageController,
                     physics: isZoomed
                         ? const NeverScrollableScrollPhysics()
