@@ -42,6 +42,8 @@ What this establishes: OnePlus's warm swipe is primarily **pre-created page + re
 
 Immich implication: prioritize keeping adjacent Motion Photo viewers/controllers and their native output surfaces alive, and prepare the source/player before selection. Do not continuously play every neighbor merely to force a first decoded frame; that spends decoder resources and is not supported by the source evidence. A small bounded prepared-player cache is the closer MVP.
 
+The current Immich branch already calls `_loadVideo()` from `_initController` for Motion Photos even when their page is not current, so adjacent pages load/prepare their sources as soon as their native player views are created. The `_onPlaybackReady` handler returns early for non-current pages, so its later non-current playback branch is unreachable; it does not actually start adjacent playback. This means the current branch's warm path is source/player preparation and retained surface, not forced first-frame decoding. This is intentional and closer to the observed OnePlus lifecycle.
+
 ### CoBox distinction
 
 The APK also contains com.oplus.gallery.cobox and libcobox.so. The native library includes an EGL/OpenGL HardwareBuffer-to-texture upload path (GxHardwareTexture) and audio processing/conversion exports. This is interesting infrastructure, but it is not the core Olive Live Photo playback path identified above. Immich does not need CoBox or a custom HardwareBuffer renderer for its MVP.
@@ -80,7 +82,7 @@ The APK also contains com.oplus.gallery.cobox and libcobox.so. The native librar
 The accompanying code change applies the MVP startup path in video_viewer.widget.dart:
 - removes the startup seekToAndWaitForFrame(previewStart);
 - starts decoding behind the still overlay;
-- enables a one-page PageView cache on either side and prewarms adjacent Motion Photo decoders by silently playing them to their first rendered frame, then pausing while retaining the player/view for reuse on a swipe;
+- enables a one-page PageView cache on either side and loads adjacent Motion Photo sources as soon as their native player views are created, retaining their prepared player/view/surface for reuse on a swipe;
 - keeps the native output attached and visible beneath the cover;
 - gates reveal on both first-frame-rendered and preview position;
 - avoids downloading a remote original solely to parse XMP, using a random future preview window for remote-only assets;
