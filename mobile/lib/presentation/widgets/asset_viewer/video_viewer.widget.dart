@@ -293,7 +293,11 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       } else {
         // Prepare the exact preview frame, not merely frame zero. The native
         // player stays paused on that frame until this page becomes current.
-        unawaited(_prepareMotionPreviewFrame());
+        unawaited(
+          _prepareMotionPreviewFrame().catchError((Object error, StackTrace stack) {
+            _log.warning('Could not prewarm adjacent Motion Photo ${widget.asset.name}', error, stack);
+          }),
+        );
       }
       return;
     }
@@ -498,6 +502,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       }
       completer.complete();
     } catch (error, stack) {
+      _firstFrameWaiter = null;
       _motionPreviewPreparation = null;
       completer.completeError(error, stack);
       rethrow;
