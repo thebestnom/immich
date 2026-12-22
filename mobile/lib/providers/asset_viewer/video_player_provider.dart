@@ -105,6 +105,11 @@ class VideoPlayerNotifier extends StateNotifier<VideoPlayerState> {
     await _controller?.seekTo(state.position.inMilliseconds);
   }
 
+  Future<void> seekToAndWaitForFrame(int milliseconds) async {
+    await _flushSeek();
+    await _controller?.seekToAndWaitForFrame(milliseconds);
+  }
+
   void seekTo(Duration position) {
     if (_controller == null || state.position == position) {
       return;

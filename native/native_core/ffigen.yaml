@@ -1,4 +1,6 @@
 # The asset id must match assetName in hook/build.dart.
+llvm-path:
+  - '/data/data/com.termux/files/usr'
 ffi-native:
   asset-id: 'package:native_core/src/bindings.g.dart'
 output: 'lib/src/bindings.g.dart'
@@ -7,3 +9,8 @@ headers:
     - '../crates/native_core_ffi/include/native_core.h'
   include-directives:
     - '**/native_core.h'
+
+compiler-opts:
+  - '--target=aarch64-linux-android35'
+  - '--sysroot=/data/data/com.termux/files/home/opt/android-ndk-r30-arm64/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/sysroot'
+  - '-I/data/data/com.termux/files/usr/lib/clang/21/include'

@@ -10,17 +10,18 @@ import 'package:immich_mobile/domain/models/events.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/domain/utils/event_stream.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/extensions/platform_extensions.dart';
 import 'package:immich_mobile/extensions/scroll_extensions.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_details.widget.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_stack.provider.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_stack.widget.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/ios_live_photo_view.widget.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/ocr_overlay.widget.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/video_viewer.widget.dart';
 import 'package:immich_mobile/presentation/widgets/images/image_provider.dart';
 import 'package:immich_mobile/presentation/widgets/images/progressive_image.widget.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
-import 'package:immich_mobile/providers/asset_viewer/is_motion_video_playing.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/view_intent/view_intent_file_path.provider.dart';
@@ -52,10 +53,6 @@ class _AssetPageState extends ConsumerState<AssetPage> {
   bool _showingDetails = false;
   bool _isZoomed = false;
   bool _restoreControlsAfterZoom = false;
-  // Frozen during dismiss drag + settle to prevent widget tree swap mid-animation.
-  bool _wasMotionPlayingAtDismiss = false;
-  bool _isDismissAnimating = false;
-
   final _scrollController = SnapScrollController();
   double _snapOffset = 0.0;
   static const double _maxImagePixelSize = 12.0;
@@ -167,9 +164,6 @@ class _AssetPageState extends ConsumerState<AssetPage> {
         > 0 => _DragIntent.dismiss,
         _ => _DragIntent.none,
       };
-      if (_dragIntent == _DragIntent.dismiss) {
-        _wasMotionPlayingAtDismiss = ref.read(isPlayingMotionVideoProvider);
-      }
     }
 
     switch (_dragIntent) {
@@ -212,20 +206,12 @@ class _AssetPageState extends ConsumerState<AssetPage> {
           return;
         }
         _viewer.setOpacity(1.0);
-        _isDismissAnimating = true;
         unawaited(
-          _viewController
-              ?.animateMultiple(
-                position: _initialPhotoViewState.position,
-                scale: _viewController?.initialScale ?? _initialPhotoViewState.scale,
-                rotation: _initialPhotoViewState.rotation,
-              )
-              .whenComplete(() {
-                if (!mounted) {
-                  return;
-                }
-                setState(() => _isDismissAnimating = false);
-              }),
+          _viewController?.animateMultiple(
+            position: _initialPhotoViewState.position,
+            scale: _viewController?.initialScale ?? _initialPhotoViewState.scale,
+            rotation: _initialPhotoViewState.rotation,
+          ),
         );
     }
   }
@@ -293,9 +279,6 @@ class _AssetPageState extends ConsumerState<AssetPage> {
     }
   }
 
-  void _onLongPress(BuildContext context, LongPressStartDetails details, PhotoViewControllerValue controllerValue) =>
-      ref.read(isPlayingMotionVideoProvider.notifier).playing = true;
-
   void _onScaleStateChanged(PhotoViewScaleState scaleState) {
     _isZoomed = scaleState == PhotoViewScaleState.zoomedIn || scaleState == PhotoViewScaleState.covering;
     _viewer.setZoomed(_isZoomed);
@@ -355,7 +338,7 @@ class _AssetPageState extends ConsumerState<AssetPage> {
     required BaseAsset asset,
     required PhotoViewHeroAttributes? heroAttributes,
     required bool isCurrent,
-    required bool isPlayingMotionVideo,
+    required bool showMotionVideoViewer,
     required String? localFilePath,
     required Size? remoteThumbnailSize,
   }) {
@@ -367,7 +350,7 @@ class _AssetPageState extends ConsumerState<AssetPage> {
       remoteThumbnailSize: remoteThumbnailSize,
     );
 
-    if (asset.isImage && !isPlayingMotionVideo) {
+    if (asset.isImage && !showMotionVideoViewer) {
       return ProgressiveImage(
         provider: imageProvider,
         builder: (context, provider) => PhotoView(
@@ -389,7 +372,6 @@ class _AssetPageState extends ConsumerState<AssetPage> {
           onDragEnd: _onDragEnd,
           onDragCancel: _onDragCancel,
           onTapUp: _onTapUp,
-          onLongPressStart: asset.isMotionPhoto ? _onLongPress : null,
           errorBuilder: (_, _, _) => SizedBox(
             width: size.width,
             height: size.height,
@@ -420,13 +402,21 @@ class _AssetPageState extends ConsumerState<AssetPage> {
       tightMode: true,
       onPageBuild: _onPageBuild,
       enablePanAlways: true,
-      child: NativeVideoViewer(
-        key: _NativeVideoViewerKey(asset.heroTag),
-        asset: asset,
-        localFilePath: localFilePath,
-        isCurrent: isCurrent,
-        image: Image(image: imageProvider, fit: BoxFit.contain, alignment: Alignment.center),
-      ),
+      child: CurrentPlatform.isIOS
+          ? IosLivePhotoViewer(
+              key: _NativeVideoViewerKey(asset.heroTag),
+              asset: asset,
+              isCurrent: isCurrent,
+              localFilePath: localFilePath,
+              image: Image(image: imageProvider, fit: BoxFit.contain, alignment: Alignment.center),
+            )
+          : NativeVideoViewer(
+              key: _NativeVideoViewerKey(asset.heroTag),
+              asset: asset,
+              localFilePath: localFilePath,
+              isCurrent: isCurrent,
+              image: Image(image: imageProvider, fit: BoxFit.contain, alignment: Alignment.center),
+            ),
     );
   }
 
@@ -437,11 +427,6 @@ class _AssetPageState extends ConsumerState<AssetPage> {
     );
     _showingDetails = ref.watch(assetViewerProvider.select((s) => s.showingDetails));
     final stackIndex = ref.watch(assetViewerProvider.select((s) => s.stackIndex));
-    final liveMotionPlaying = ref.watch(isPlayingMotionVideoProvider);
-    // Preserve the playback status while dismissing to prevent switching views mid-animation.
-    final isPlayingMotionVideo = (_dragIntent == _DragIntent.dismiss || _isDismissAnimating)
-        ? _wasMotionPlayingAtDismiss
-        : liveMotionPlaying;
     final timelineOrigin = ref.watch(timelineServiceProvider).origin;
     final showingOcr = ref.watch(assetViewerProvider.select((s) => s.showingOcr));
 
@@ -459,6 +444,7 @@ class _AssetPageState extends ConsumerState<AssetPage> {
     }
 
     final isCurrent = currentAsset != null && currentAsset.refersToSameAsset(displayAsset);
+    final showMotionVideoViewer = displayAsset.isMotionPhoto;
 
     final viewportWidth = MediaQuery.widthOf(context);
     final viewportHeight = MediaQuery.heightOf(context);
@@ -493,7 +479,7 @@ class _AssetPageState extends ConsumerState<AssetPage> {
                         ? PhotoViewHeroAttributes(tag: '${asset.heroTag}_${widget.heroOffset}')
                         : null,
                     isCurrent: isCurrent,
-                    isPlayingMotionVideo: isPlayingMotionVideo,
+                    showMotionVideoViewer: showMotionVideoViewer,
                     localFilePath: viewIntentFilePath,
                     remoteThumbnailSize: thumbnailSize,
                   ),
@@ -544,9 +530,9 @@ class _AssetPageState extends ConsumerState<AssetPage> {
   }
 }
 
-// A global key is used for video viewers to prevent them from being
+// A global key is used for motion viewers to prevent them from being
 // unnecessarily recreated. They're quite expensive, and maintain internal
-// state. This can cause videos to restart multiple times during normal usage,
+// state. This can cause motion playback to restart multiple times during normal usage,
 // like a hero animation.
 //
 // A plain ValueKey is insufficient, as it does not allow widgets to reparent. A

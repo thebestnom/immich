@@ -7,15 +7,15 @@ allprojects {
 
 rootProject.buildDir = '../build'
 
+
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
-    project.evaluationDependsOn(':app')
-}
-
-tasks.register("clean", Delete) {
-    delete rootProject.buildDir
-}
-
-tasks.named('wrapper') {
-    distributionType = Wrapper.DistributionType.ALL
+    plugins.withId("com.android.application") {
+        extensions.getByName("android").buildToolsVersion = "36.0.0"
+        extensions.getByName("android").ndkPath = "/data/data/com.termux/files/home/opt/android-ndk-r30-arm64/android-ndk-r30"
+    }
+    plugins.withId("com.android.library") {
+        extensions.getByName("android").buildToolsVersion = "36.0.0"
+        extensions.getByName("android").ndkPath = "/data/data/com.termux/files/home/opt/android-ndk-r30-arm64/android-ndk-r30"
+    }
 }
