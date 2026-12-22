@@ -450,6 +450,17 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       _isStoppingAtStillFrame = false;
       _waitingForMotionPreviewStart = true;
 
+      // Seeking to 0 when the player is already at 0 may not emit a seek
+      // discontinuity, so let the normal first-frame callback gate this case.
+      if (previewStart == Duration.zero) {
+        if (_hasRenderedFirstFrame) {
+          _waitingForMotionPreviewStart = false;
+          setState(() => _showMotionVideo = true);
+        }
+        await _notifier.play();
+        return;
+      }
+
       // Seek while the still image is opaque, and wait for Media3 to confirm
       // that the target frame reached the TextureView. Then reveal immediately;
       // don't decode the whole clip from 0 just to reach the preview window.
