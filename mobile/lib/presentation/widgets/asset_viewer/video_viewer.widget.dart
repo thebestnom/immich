@@ -587,6 +587,11 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
 
     _notifier.attachController(nc);
+    // Android TextureViews start transparent; Motion Photos stay hidden until
+    // seekToAndWaitForFrame reattaches the output and confirms its first frame.
+    if (CurrentPlatform.isAndroid) {
+      unawaited(nc.setVideoOutputVisible(!widget.asset.isMotionPhoto));
+    }
 
     nc.onPlaybackPositionChanged.addListener(_onPlaybackPositionChanged);
     nc.onPlaybackStatusChanged.addListener(_onPlaybackStatusChanged);

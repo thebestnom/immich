@@ -49,7 +49,7 @@ dependencies:
   native_video_player:
     git:
       url: https://github.com/thebestnom/native_video_player
-      ref: 'de92a7258114b999daea4d75110383c151e56ade'
+      ref: '1d4d359658278aa40248acf99cc375688cb5627d'
   network_info_plus: ^6.1.4
   octo_image: ^2.1.0
   openapi:
