@@ -5,12 +5,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/platform_extensions.dart';
-import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart';
 import 'package:immich_mobile/providers/asset_viewer/video_player_provider.dart';
 import 'package:immich_mobile/providers/cast.provider.dart';
@@ -20,8 +18,6 @@ import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
 import 'package:immich_mobile/services/api.service.dart';
 import 'package:logging/logging.dart';
 import 'package:native_video_player/native_video_player.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 class NativeVideoViewer extends ConsumerStatefulWidget {
   final BaseAsset asset;
@@ -339,14 +335,17 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     // Decode from the beginning behind the still image instead of doing an
     // expensive random-access seek to the frame 750 ms before the still.
-    if (_waitingForMotionPreviewStart && _hasRenderedFirstFrame && position >= previewStart) {
+    if (_waitingForMotionPreviewStart &&
+        _hasRenderedFirstFrame &&
+        position >= previewStart &&
+        (previewStart > Duration.zero || position > Duration.zero)) {
       _waitingForMotionPreviewStart = false;
       setState(() => _showMotionVideo = true);
     }
 
     if (!_isStoppingAtStillFrame && position >= stillTime) {
       _isStoppingAtStillFrame = true;
-      unawaited(_finishMotionPreview(stillTime));
+      unawaited(_finishMotionPreview());
     }
   }
 
@@ -362,7 +361,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
 
     final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
-    if (position >= previewStart && mounted) {
+    if (position >= previewStart && (previewStart > Duration.zero || position > Duration.zero) && mounted) {
       _waitingForMotionPreviewStart = false;
       setState(() => _showMotionVideo = true);
     }
@@ -438,7 +437,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
       // The first-frame callback may have arrived while XMP was being read.
       final latestPosition = ref.read(videoPlayerProvider(widget.asset.id)).position;
-      if (_hasRenderedFirstFrame && latestPosition >= previewStart) {
+      if (_hasRenderedFirstFrame &&
+          latestPosition >= previewStart &&
+          (previewStart > Duration.zero || latestPosition > Duration.zero)) {
         _waitingForMotionPreviewStart = false;
         setState(() => _showMotionVideo = true);
       }
@@ -466,7 +467,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     return minimum + Duration(milliseconds: offset);
   }
 
-  Future<void> _finishMotionPreview(Duration stillTime) async {
+  Future<void> _finishMotionPreview() async {
     // Playback has reached the still-image boundary. Pause in place; the
     // cover fades over the current frame and resets playback only after it is
     // fully opaque.
@@ -496,17 +497,16 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
         localAsset = await assetService.getLocalAsset(asset.localId!);
       }
 
-      File? stillFile;
-      if (localAsset != null) {
-        stillFile = await storage.getFileForAsset(localAsset.id);
+      // Parse the still locally when available. Do not download an entire
+      // server-managed original just to read XMP: remote-only assets use the
+      // random preview fallback while their video source streams normally.
+      if (localAsset == null) {
+        return null;
       }
-      if (stillFile == null && asset is RemoteAsset) {
-        stillFile = await _downloadOriginalStill(asset);
-      }
+      final stillFile = await storage.getFileForAsset(localAsset.id);
       if (stillFile == null) {
         return null;
       }
-
       final xmp = latin1.decode(await stillFile.readAsBytes(), allowInvalid: true);
       final timestamp = _parseMotionPhotoTimestamp(xmp);
       if (timestamp == null || timestamp < 0) {
@@ -537,47 +537,6 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       }
     }
     return null;
-  }
-
-  Future<File?> _downloadOriginalStill(RemoteAsset asset) async {
-    final tempDirectory = await getTemporaryDirectory();
-    final extension = p.extension(asset.name).isEmpty ? '.jpg' : p.extension(asset.name);
-    final file = File(p.join(tempDirectory.path, 'immich-motion-${asset.id}$extension'));
-    if (await file.exists() && await file.length() > 0) {
-      return file;
-    }
-
-    final endpoint = Store.get(StoreKey.serverEndpoint);
-    final uri = Uri.parse('$endpoint/assets/${asset.id}/original');
-    final response = await NetworkRepository.client.send(http.Request('GET', uri));
-    if (response.statusCode != HttpStatus.ok) {
-      throw HttpException('Motion Photo still download failed: HTTP ${response.statusCode}', uri: uri);
-    }
-
-    final partialFile = File('${file.path}.part');
-    await file.parent.create(recursive: true);
-    if (await partialFile.exists()) {
-      await partialFile.delete();
-    }
-    final sink = partialFile.openWrite();
-    try {
-      await response.stream.pipe(sink);
-    } catch (_) {
-      await sink.close();
-      if (await partialFile.exists()) {
-        await partialFile.delete();
-      }
-      rethrow;
-    }
-
-    if (!await partialFile.exists() || await partialFile.length() == 0) {
-      return null;
-    }
-    if (await file.exists()) {
-      await file.delete();
-    }
-    await partialFile.rename(file.path);
-    return file;
   }
 
   Future<void> _loadVideo() async {
