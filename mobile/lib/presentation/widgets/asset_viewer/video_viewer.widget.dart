@@ -306,6 +306,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     if (_controller?.playbackInfo?.status == PlaybackStatus.stopped &&
         widget.asset.isMotionPhoto &&
         widget.isCurrent) {
+      _waitingForMotionPreviewStart = false;
+      _resetMotionVideoAfterFade = true;
       setState(() => _showMotionVideo = false);
     }
   }

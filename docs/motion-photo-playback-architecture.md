@@ -35,7 +35,7 @@ The APK also contains com.oplus.gallery.cobox and libcobox.so. The native librar
 - Immich already chooses the correct source for local Motion Photos and server-managed assets. Preserve that logic.
 - Local playback may use the embedded motion-video byte range; remote playback may use Immich's original/video resource.
 - Do not make playback depend on OnePlus-specific metadata or file layout.
-- The preview is currently 750 ms, with XMP presentation timestamp when available and a random fallback when it is absent/unusable.
+- The preview is currently 750 ms, with XMP presentation timestamp when a local still is available and a random fallback for missing/unusable metadata or remote-only assets. Remote-only playback does not download the full original just to inspect XMP.
 - The still image must remain visible until a real video frame has rendered and playback reaches the selected preview start.
 - Do not change mobile/pubspec.lock; the project owner manages it.
 
@@ -66,6 +66,7 @@ The accompanying code change applies the MVP startup path in video_viewer.widget
 - starts decoding behind the still overlay;
 - keeps the native output attached and visible beneath the cover;
 - gates reveal on both first-frame-rendered and preview position;
+- avoids downloading a remote original solely to parse XMP, using a random future preview window for remote-only assets;
 - avoids an additional seek at the end of the preview;
 - retains the existing 750 ms window and source selection.
 
