@@ -629,9 +629,10 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
               Positioned.fill(
                 child: AnimatedOpacity(
                   opacity: _showMotionVideo ? 0.0 : 1.0,
-                  // Never fade into the video. Only fade the still photo
-                  // back in when _showMotionVideo becomes false at the end.
-                  duration: _showMotionVideo ? Duration.zero : const Duration(milliseconds: 300),
+                  // The still must cover the video immediately on initial load
+                  // and whenever this page is revisited. Fade it in only at the
+                  // end of a preview, after _finishMotionPreview sets this flag.
+                  duration: _resetMotionVideoAfterFade ? const Duration(milliseconds: 300) : Duration.zero,
                   onEnd: () {
                     if (_showMotionVideo || !_resetMotionVideoAfterFade || !mounted) {
                       return;
