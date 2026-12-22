@@ -58,6 +58,8 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   bool _resetMotionVideoAfterFade = false;
   bool _isStoppingAtStillFrame = false;
   bool _waitingForMotionPreviewStart = false;
+  bool _hasRenderedFirstFrame = false;
+  bool _isStartingMotionPreview = false;
   Duration? _motionPhotoStillTime;
   Duration? _motionPreviewStart;
   Future<Duration?>? _motionPhotoStillTimeFuture;
@@ -337,9 +339,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     // Decode from the beginning behind the still image instead of doing an
     // expensive random-access seek to the frame 750 ms before the still.
-    if (_waitingForMotionPreviewStart &&
-        position >= previewStart &&
-        (previewStart > Duration.zero || position > Duration.zero)) {
+    if (_waitingForMotionPreviewStart && _hasRenderedFirstFrame && position >= previewStart) {
       _waitingForMotionPreviewStart = false;
       setState(() => _showMotionVideo = true);
     }
@@ -351,8 +351,21 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   }
 
   void _onRenderedFirstFrame() {
-    // Initial player rendering is not sufficient to reveal a Motion Photo:
-    // each preview must wait for the frame associated with its own seek.
+    // The native surface stays attached behind the opaque cover. This callback
+    // confirms that it has produced a real frame; reveal also waits for the
+    // selected preview start position.
+    _hasRenderedFirstFrame = true;
+
+    final previewStart = _motionPreviewStart;
+    if (!_waitingForMotionPreviewStart || previewStart == null || !widget.isCurrent || !_isRouteCurrent) {
+      return;
+    }
+
+    final position = ref.read(videoPlayerProvider(widget.asset.id)).position;
+    if (position >= previewStart && mounted) {
+      _waitingForMotionPreviewStart = false;
+      setState(() => _showMotionVideo = true);
+    }
   }
 
   void _onPlaybackStatusChanged() {
@@ -376,80 +389,92 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       return;
     }
 
-    // A preloaded neighbor may have a controller before ExoPlayer has
-    // finished preparing it. Wait for onPlaybackReady rather than trying to
-    // calculate a preview window from an unavailable duration.
-    if (!_isVideoReady) {
+    if (!_isVideoReady || _isStartingMotionPreview || !widget.isCurrent || !_isRouteCurrent) {
       return;
     }
 
-    final xmpStillTime = await (_motionPhotoStillTimeFuture ??= _readMotionPhotoStillTime());
-    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
-      return;
-    }
-
-    const previewLength = Duration(milliseconds: 750);
-    final duration = ref.read(videoPlayerProvider(widget.asset.id)).duration;
-    if (duration <= Duration.zero) {
-      _log.warning('Motion Photo duration is unavailable for ${widget.asset.name}');
-      setState(() => _showMotionVideo = false);
-      return;
-    }
-
-    // XMP timestamps are not present in every Motion Photo (especially files
-    // created by other camera apps). In that case choose a random valid point
-    // in the clip and show the 750 ms leading up to it.
-    final hasValidXmpTimestamp = xmpStillTime != null && xmpStillTime <= duration;
-    final stillTime = hasValidXmpTimestamp ? xmpStillTime : _randomMotionPhotoTimestamp(duration, previewLength);
-    if (!hasValidXmpTimestamp) {
-      _log.info('Using a random Motion Photo preview timestamp for ${widget.asset.name}');
-    }
-
-    final previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
-    _motionPhotoStillTime = stillTime;
-    _motionPreviewStart = previewStart;
-    _isStoppingAtStillFrame = true;
-    _waitingForMotionPreviewStart = false;
-    _showMotionVideo = false;
-
-    // Seek directly to the preview start and wait until ExoPlayer has
-    // actually rendered that frame. Keeping the still photo over the player
-    // prevents the seek from flashing an unrelated frame.
+    _isStartingMotionPreview = true;
     try {
-      await _notifier.seekToAndWaitForFrame(previewStart.inMilliseconds);
-    } catch (error, stack) {
-      // Never uncover the TextureView unless the requested frame was
-      // confirmed rendered. A normal seek only confirms that the seek was
-      // issued; it does not mean a frame is on screen.
+      // Decode immediately behind the still image. Avoid the initial random-
+      // access seek to the preview timestamp; it is the source of startup lag.
+      await _notifier.play();
+      if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+        return;
+      }
+
+      final xmpStillTime = await (_motionPhotoStillTimeFuture ??= _readMotionPhotoStillTime());
+      if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+        return;
+      }
+
+      const previewLength = Duration(milliseconds: 750);
+      final playback = ref.read(videoPlayerProvider(widget.asset.id));
+      final duration = playback.duration;
+      if (duration <= Duration.zero) {
+        _log.warning('Motion Photo duration is unavailable for ${widget.asset.name}');
+        return;
+      }
+
+      final currentPosition = playback.position;
+      final hasValidXmpTimestamp = xmpStillTime != null && xmpStillTime <= duration;
+      var stillTime = hasValidXmpTimestamp
+          ? xmpStillTime
+          : _randomMotionPhotoTimestamp(duration, previewLength, after: currentPosition);
+      var previewStart = stillTime > previewLength ? stillTime - previewLength : Duration.zero;
+
+      // Metadata can take longer to arrive for server-managed assets. If
+      // decoding has passed the XMP window, choose a future window instead
+      // of seeking backwards and stalling the already-running decoder.
+      if (previewStart < currentPosition) {
+        stillTime = _randomMotionPhotoTimestamp(duration, previewLength, after: currentPosition);
+        previewStart = stillTime > previewLength ? stillTime - previewLength : currentPosition;
+      }
+
+      _motionPhotoStillTime = stillTime;
+      _motionPreviewStart = previewStart;
       _isStoppingAtStillFrame = false;
-      _log.warning('Motion Photo preview frame was not rendered; keeping the still image visible', error, stack);
-      return;
+      _waitingForMotionPreviewStart = true;
+      _showMotionVideo = false;
+
+      // The first-frame callback may have arrived while XMP was being read.
+      final latestPosition = ref.read(videoPlayerProvider(widget.asset.id)).position;
+      if (_hasRenderedFirstFrame && latestPosition >= previewStart) {
+        _waitingForMotionPreviewStart = false;
+        setState(() => _showMotionVideo = true);
+      }
+    } catch (error, stack) {
+      _log.warning('Could not start Motion Photo preview for ${widget.asset.name}', error, stack);
+      _waitingForMotionPreviewStart = false;
+      _isStoppingAtStillFrame = false;
+      if (mounted) {
+        setState(() => _showMotionVideo = false);
+      }
+    } finally {
+      _isStartingMotionPreview = false;
     }
-    _isStoppingAtStillFrame = false;
-    if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
-      return;
-    }
-    setState(() => _showMotionVideo = true);
-    await _notifier.play();
   }
 
-  Duration _randomMotionPhotoTimestamp(Duration duration, Duration previewLength) {
-    final minimum = duration < previewLength ? duration : previewLength;
+  Duration _randomMotionPhotoTimestamp(
+    Duration duration,
+    Duration previewLength, {
+    Duration after = Duration.zero,
+  }) {
+    final earliestEnd = after + previewLength;
+    final minimum = earliestEnd > duration ? duration : earliestEnd;
     final availableMilliseconds = (duration - minimum).inMilliseconds;
     final offset = availableMilliseconds > 0 ? math.Random().nextInt(availableMilliseconds + 1) : 0;
     return minimum + Duration(milliseconds: offset);
   }
 
   Future<void> _finishMotionPreview(Duration stillTime) async {
+    // Playback has reached the still-image boundary. Pause in place; the
+    // cover fades over the current frame and resets playback only after it is
+    // fully opaque.
     await _notifier.pause();
-    try {
-      await _notifier.seekToAndWaitForFrame(stillTime.inMilliseconds);
-    } catch (error, stack) {
-      _log.warning('Could not render Motion Photo still frame for ${widget.asset.name}', error, stack);
-    }
     if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
       return;
     }
+    _waitingForMotionPreviewStart = false;
     _resetMotionVideoAfterFade = true;
     setState(() => _showMotionVideo = false);
   }
@@ -581,10 +606,11 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
 
     _notifier.attachController(nc);
-    // Android TextureViews start transparent; Motion Photos stay hidden until
-    // seekToAndWaitForFrame reattaches the output and confirms its first frame.
+    // Keep the native output attached and visible for the platform view's
+    // lifetime. The opaque Flutter cover gates visibility for Motion Photos;
+    // hiding the TextureView itself can delay first-frame delivery on Android.
     if (CurrentPlatform.isAndroid) {
-      unawaited(nc.setVideoOutputVisible(!widget.asset.isMotionPhoto));
+      unawaited(nc.setVideoOutputVisible(true));
     }
 
     nc.onPlaybackPositionChanged.addListener(_onPlaybackPositionChanged);
