@@ -64,6 +64,7 @@ The APK also contains com.oplus.gallery.cobox and libcobox.so. The native librar
 The accompanying code change applies the MVP startup path in video_viewer.widget.dart:
 - removes the startup seekToAndWaitForFrame(previewStart);
 - starts decoding behind the still overlay;
+- prewarms adjacent Motion Photo decoders by silently playing them to their first rendered frame, then pausing while retaining the player/view for reuse on a swipe;
 - keeps the native output attached and visible beneath the cover;
 - gates reveal on both first-frame-rendered and preview position;
 - avoids downloading a remote original solely to parse XMP, using a random future preview window for remote-only assets;
