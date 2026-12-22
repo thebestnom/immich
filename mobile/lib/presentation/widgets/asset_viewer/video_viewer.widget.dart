@@ -51,7 +51,6 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   NativeVideoPlayerController? _controller;
   @visibleForTesting
   late final Future<VideoSource?> videoSource;
-  Timer? _loadTimer;
   final Stopwatch _positionUpdateClock = Stopwatch()..start();
   Duration _lastPositionUpdate = Duration.zero;
   bool _isVideoReady = false;
@@ -94,8 +93,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       _isStoppingAtStillFrame = false;
       // Keep the still photo visible while playback advances to the preview window.
       _showMotionVideo = false;
-      _loadTimer?.cancel();
-      _loadTimer = Timer(const Duration(milliseconds: 200), () => unawaited(_startMotionPreview()));
+      unawaited(_startMotionPreview());
     }
   }
 
@@ -108,7 +106,6 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
 
     if (!widget.isCurrent) {
-      _loadTimer?.cancel();
       if (_controller != null) {
         unawaited(_notifier.pause());
       }
@@ -124,20 +121,17 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       return;
     }
 
-    // Motion photos replay the preview window whenever they become visible again.
-    _loadTimer = Timer(const Duration(milliseconds: 200), () {
-      if (widget.asset.isMotionPhoto && _controller?.videoSource != null) {
-        unawaited(_startMotionPreview());
-      } else {
-        unawaited(_loadVideo());
-      }
-    });
+    // Start the preview immediately when this page becomes current.
+    if (widget.asset.isMotionPhoto && _controller?.videoSource != null) {
+      unawaited(_startMotionPreview());
+    } else {
+      unawaited(_loadVideo());
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _loadTimer?.cancel();
     _removeListeners();
     super.dispose();
   }
