@@ -92,8 +92,10 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (widget.asset.isMotionPhoto && widget.isCurrent && _controller?.videoSource != null) {
       _isStoppingAtStillFrame = false;
-      // Keep the still photo visible while playback advances to the preview window.
-      _showMotionVideo = false;
+      // Preserve a frame that was already prepared before this route became
+      // current. Re-covering it here causes a visible still-photo flash when
+      // returning to an already-warmed Motion Photo.
+      _showMotionVideo = _hasPreparedMotionPreviewFrame;
       unawaited(_startMotionPreview());
     }
   }
