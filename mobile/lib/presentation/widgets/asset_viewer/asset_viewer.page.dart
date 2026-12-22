@@ -146,6 +146,28 @@ class _AssetViewerState extends ConsumerState<AssetViewer> {
   // the page to be dragged more than half way whilst keeping the current video
   // playing, and preventing the video on the next page from becoming ready
   // unnecessarily.
+  // Promote Motion Photos as soon as the swipe crosses the page midpoint.
+  // Waiting for ScrollEnd leaves the still image visible for the entire swipe,
+  // even when the adjacent native player has already prepared its video frame.
+  bool _onScrollUpdate(ScrollUpdateNotification notification) {
+    if (notification.depth != 0) {
+      return false;
+    }
+
+    final page = _pageController.page?.round();
+    if (page == null || page == _currentPage) {
+      return false;
+    }
+
+    final timeline = ref.read(timelineServiceProvider);
+    final currentAsset = timeline.getAssetSafe(_currentPage);
+    final nextAsset = timeline.getAssetSafe(page);
+    if (currentAsset?.isMotionPhoto == true || nextAsset?.isMotionPhoto == true) {
+      unawaited(_onAssetChanged(page));
+    }
+    return false;
+  }
+
   bool _onScrollEnd(ScrollEndNotification notification) {
     if (notification.depth != 0) {
       return false;
@@ -317,20 +339,23 @@ class _AssetViewerState extends ConsumerState<AssetViewer> {
                 axis: Axis.horizontal,
                 child: PopScope(
                   onPopInvokedWithResult: (didPop, _) => didPop ? _onClosed() : null,
-                  child: PageView.builder(
-                    // Build and retain the pages immediately adjacent to the
-                    // current one. NativeVideoViewer uses this window to
-                    // prepare neighboring Motion Photo decoders before a swipe.
-                    allowImplicitScrolling: true,
-                    controller: _pageController,
-                    physics: isZoomed
-                        ? const NeverScrollableScrollPhysics()
-                        : CurrentPlatform.isIOS
-                        ? const FastScrollPhysics()
-                        : const FastClampingScrollPhysics(),
-                    itemCount: _totalAssets,
-                    itemBuilder: (context, index) =>
-                        AssetPage(index: index, heroOffset: _heroOffset, onTapNavigate: _onTapNavigate),
+                  child: NotificationListener<ScrollUpdateNotification>(
+                    onNotification: _onScrollUpdate,
+                    child: PageView.builder(
+                      // Build and retain the pages immediately adjacent to the
+                      // current one. NativeVideoViewer uses this window to
+                      // prepare neighboring Motion Photo decoders before a swipe.
+                      allowImplicitScrolling: true,
+                      controller: _pageController,
+                      physics: isZoomed
+                          ? const NeverScrollableScrollPhysics()
+                          : CurrentPlatform.isIOS
+                          ? const FastScrollPhysics()
+                          : const FastClampingScrollPhysics(),
+                      itemCount: _totalAssets,
+                      itemBuilder: (context, index) =>
+                          AssetPage(index: index, heroOffset: _heroOffset, onTapNavigate: _onTapNavigate),
+                    ),
                   ),
                 ),
               ),
