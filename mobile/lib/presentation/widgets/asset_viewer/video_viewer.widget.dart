@@ -432,10 +432,16 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       // swipe away/back can expose the decoder's end frame.
       await _prepareMotionPreviewFrame();
       if (_needsMotionPreviewRestart && _motionPreviewStart != null) {
+        // Ignore the old end-position while the decoder is being rewound.
+        _isStoppingAtStillFrame = true;
         await _notifier.pause();
         await _notifier.seekToAndWaitForFrame(_motionPreviewStart!.inMilliseconds);
         await _notifier.pause();
+        if (!mounted || !widget.isCurrent || !_isRouteCurrent) {
+          return;
+        }
         _needsMotionPreviewRestart = false;
+        _isStoppingAtStillFrame = false;
       }
       if (!mounted || !widget.isCurrent || !_isRouteCurrent || !_hasPreparedMotionPreviewFrame) {
         return;
