@@ -292,17 +292,14 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
         return;
       }
 
-      if (widget.isCurrent && _isRouteCurrent) {
-        await _startMotionPreview();
-      } else {
-        // Prepare the exact preview frame, not merely frame zero. The native
-        // player stays paused on that frame until this page becomes current.
-        unawaited(
-          _prepareMotionPreviewFrame().catchError((Object error, StackTrace stack) {
-            _log.warning('Could not prewarm adjacent Motion Photo ${widget.asset.name}', error, stack);
-          }),
-        );
-      }
+      // Opening the viewer on its first page must not autoplay a Motion
+      // Photo. Prepare its frame silently; playback is promoted only when
+      // the user swipes to this page from a neighboring page.
+      unawaited(
+        _prepareMotionPreviewFrame().catchError((Object error, StackTrace stack) {
+          _log.warning('Could not prewarm Motion Photo ${widget.asset.name}', error, stack);
+        }),
+      );
       return;
     }
 
@@ -378,18 +375,6 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       waiter.complete();
     }
     _firstFrameWaiter = null;
-
-    // On a cold first open there is no neighboring page that could have
-    // prewarmed this decoder. Reveal the native video as soon as it has
-    // actually rendered a frame, rather than keeping the still-photo cover
-    // visible while the preview seek/preparation finishes.
-    if (widget.asset.isMotionPhoto &&
-        widget.isCurrent &&
-        _isRouteCurrent &&
-        !_showMotionVideo &&
-        mounted) {
-      setState(() => _showMotionVideo = true);
-    }
 
     // Adjacent pages prepare their actual preview frame behind the still
     // image, then remain paused until promoted.
