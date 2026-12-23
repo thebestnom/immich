@@ -379,6 +379,18 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     }
     _firstFrameWaiter = null;
 
+    // On a cold first open there is no neighboring page that could have
+    // prewarmed this decoder. Reveal the native video as soon as it has
+    // actually rendered a frame, rather than keeping the still-photo cover
+    // visible while the preview seek/preparation finishes.
+    if (widget.asset.isMotionPhoto &&
+        widget.isCurrent &&
+        _isRouteCurrent &&
+        !_showMotionVideo &&
+        mounted) {
+      setState(() => _showMotionVideo = true);
+    }
+
     // Adjacent pages prepare their actual preview frame behind the still
     // image, then remain paused until promoted.
     if (widget.asset.isMotionPhoto && !widget.isCurrent) {
