@@ -57,6 +57,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
   bool _hasRenderedFirstFrame = false;
   bool _isStartingMotionPreview = false;
   bool _hasPreparedMotionPreviewFrame = false;
+  bool _needsMotionPreviewRestart = false;
   Future<void>? _motionPreviewPreparation;
   Completer<void>? _firstFrameWaiter;
   Duration? _motionPhotoStillTime;
@@ -85,6 +86,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
     _isRouteCurrent = routeCurrent;
     if (!routeCurrent) {
       if (widget.asset.isMotionPhoto && _controller != null) {
+        _needsMotionPreviewRestart = true;
         unawaited(_notifier.pause());
       }
       return;
@@ -110,6 +112,9 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     if (!widget.isCurrent) {
       if (_controller != null) {
+        if (widget.asset.isMotionPhoto && _hasPreparedMotionPreviewFrame) {
+          _needsMotionPreviewRestart = true;
+        }
         unawaited(_notifier.pause());
       }
       return;
@@ -119,7 +124,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       _isStoppingAtStillFrame = false;
       // A neighboring page may already have decoded the exact preview frame.
       // Promote that frame immediately instead of briefly restoring the cover.
-      _showMotionVideo = _hasPreparedMotionPreviewFrame;
+      _showMotionVideo = _hasPreparedMotionPreviewFrame && !_needsMotionPreviewRestart;
     }
 
     if (_controller == null) {
@@ -324,6 +329,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
         widget.asset.isMotionPhoto &&
         widget.isCurrent) {
       _waitingForMotionPreviewStart = false;
+      _needsMotionPreviewRestart = true;
       _resetMotionVideoAfterFade = true;
       setState(() => _showMotionVideo = false);
     }
@@ -413,16 +419,24 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
 
     // If an adjacent page has already prepared the exact preview frame, keep
     // it visible throughout promotion. Only use the still cover on a cold path.
-    if (_hasPreparedMotionPreviewFrame) {
+    if (_hasPreparedMotionPreviewFrame && !_needsMotionPreviewRestart) {
       _showMotionVideo = true;
     } else {
       _showMotionVideo = false;
     }
 
     try {
-      // Adjacent pages prepare this exact frame in advance. On promotion the
-      // prepared frame is revealed immediately, without an async cover flash.
+      // Adjacent pages prepare this exact frame in advance. If this page was
+      // left while its preview was playing (or reached its still boundary),
+      // restore the preview start before revealing it again. Otherwise a fast
+      // swipe away/back can expose the decoder's end frame.
       await _prepareMotionPreviewFrame();
+      if (_needsMotionPreviewRestart && _motionPreviewStart != null) {
+        await _notifier.pause();
+        await _notifier.seekToAndWaitForFrame(_motionPreviewStart!.inMilliseconds);
+        await _notifier.pause();
+        _needsMotionPreviewRestart = false;
+      }
       if (!mounted || !widget.isCurrent || !_isRouteCurrent || !_hasPreparedMotionPreviewFrame) {
         return;
       }
@@ -540,6 +554,7 @@ class NativeVideoViewerState extends ConsumerState<NativeVideoViewer> with Widge
       return;
     }
     _waitingForMotionPreviewStart = false;
+    _needsMotionPreviewRestart = true;
     _resetMotionVideoAfterFade = true;
     setState(() => _showMotionVideo = false);
   }
